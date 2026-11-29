@@ -47,14 +47,6 @@ DFDV2-MSFS2024-Toolkit
    output\dfdv2-msfs2024
    ```
 
-   对于本机，应放入：
-
-   For this computer, use:
-
-   ```text
-   E:\历史\Community
-   ```
-
 5. 重新启动模拟器。
 
    Restart the simulator.
