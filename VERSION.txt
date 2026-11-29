@@ -1,5 +1,5 @@
 DFDV2-MSFS2024 Toolkit
-Version: 1.0.2
+Version: 1.1.0
 Converter snapshot: 2026-11-29
 Target: Microsoft Flight Simulator 2024
 Package output: dfdv2-msfs2024

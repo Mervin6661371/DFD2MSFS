@@ -1,0 +1,2 @@
+# One airport ident per line.
+# These airport facility records are omitted so add-on scenery can own them.

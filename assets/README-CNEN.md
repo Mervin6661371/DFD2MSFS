@@ -38,6 +38,8 @@ This package is sliced by MSFS QMID cells and contains APX airport, runway, ILS 
 - 航路点 / Waypoints：{{WAYPOINTS}}
 - 航路段 / Route segments：{{ROUTES}}
 
+为避免第三方地景冲突，机场设施覆盖排除 / Airport facility overrides excluded: {{EXCLUDED_AIRPORTS}}
+
 `package_order_hint` 已设置为 `CUSTOM_NAVDATA`。
 
 `package_order_hint` is set to `CUSTOM_NAVDATA`.

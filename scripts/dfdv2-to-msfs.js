@@ -11,10 +11,11 @@ function usage() {
   console.log(
     [
       "Usage:",
-      "  node tools/dfdv2-to-msfs.js <db.s3db> <output-dir> [--airports ZBAA,ZSPD]",
+      "  node tools/dfdv2-to-msfs.js <db.s3db> <output-dir> [--airports ZBAA,ZSPD] [--exclude-airports ZBAA]",
       "",
       "Options:",
       "  --airports <ids>  Generate only these airports and local navaids/waypoints.",
+      "  --exclude-airports <ids>  Omit airport facility/procedure records for these IDs.",
       "  --skip-enroute    Omit global VOR/NDB/waypoint/airway records.",
       "  --skip-airports   Omit airport/runway/procedure records.",
     ].join("\n"),
@@ -28,6 +29,7 @@ function parseArgs(argv) {
     source,
     output,
     airportFilter: null,
+    airportExclusions: new Set(),
     skipEnroute: false,
     skipAirports: false,
   };
@@ -41,6 +43,12 @@ function parseArgs(argv) {
           .map((value) => value.trim().toUpperCase())
           .filter(Boolean),
       );
+    } else if (arg === "--exclude-airports") {
+      index += 1;
+      for (const value of String(argv[index] || "").split(",")) {
+        const identifier = value.trim().toUpperCase();
+        if (identifier) options.airportExclusions.add(identifier);
+      }
     } else if (arg === "--skip-enroute") {
       options.skipEnroute = true;
     } else if (arg === "--skip-airports") {
@@ -1441,8 +1449,13 @@ function main() {
     .all()
     .filter(
       (airport) =>
-        !options.airportFilter ||
-        options.airportFilter.has(clean(airport.airport_identifier).toUpperCase()),
+        (!options.airportFilter ||
+          options.airportFilter.has(
+            clean(airport.airport_identifier).toUpperCase(),
+          )) &&
+        !options.airportExclusions.has(
+          clean(airport.airport_identifier).toUpperCase(),
+        ),
     );
   const airportIds = new Set(
     airports.map((airport) => clean(airport.airport_identifier).toUpperCase()),
@@ -1761,7 +1774,10 @@ function main() {
       level7File: "3.75 degrees longitude x 2.8125 degrees latitude",
       filenameSuffix: "0",
     },
-    filters: options.airportFilter ? [...options.airportFilter] : null,
+    filters: {
+      include: options.airportFilter ? [...options.airportFilter] : [],
+      exclude: [...options.airportExclusions],
+    },
   };
   writeTextFile(
     path.join(options.output, "cycle.json"),

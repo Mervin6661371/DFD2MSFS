@@ -61,6 +61,20 @@ DFDV2-MSFS2024-Toolkit
 
 To back up the previous package and install the new one automatically, double-click `一键转换并安装.cmd`.
 
+### 每月完整更新 / Monthly full update
+
+1. 完全退出 MSFS 2024。
+2. 清空 `input`，只放入新的 `db.s3db`。
+3. 双击 `一键转换并安装.cmd`，更新全局导航包。
+4. 双击 `更新中国机场覆盖.cmd`，重新生成并安装中国机场地景兼容包。
+5. 重新启动 MSFS 2024。
+
+1. Fully exit MSFS 2024.
+2. Clear `input`, then place only the new `db.s3db` file there.
+3. Double-click `一键转换并安装.cmd` to update the global navigation package.
+4. Double-click `更新中国机场覆盖.cmd` to rebuild and install the Chinese airport scenery compatibility package.
+5. Restart MSFS 2024.
+
 ## 更新已有导航数据 / Updating existing navigation data
 
 - 转换阶段不会读取或修改已在社区目录中的旧包。
@@ -125,6 +139,18 @@ Generate XML sources only, without compiling BGL files:
 .\Convert-DFDv2.ps1 -SourcesOnly
 ```
 
+全局导航包更新完成后，双击 `更新中国机场覆盖.cmd`，让脚本重新扫描所有第三方中国机场地景，并将新 AIRAC 的 SID/STAR/IAP 合并到独立覆盖 BGL。脚本会备份旧覆盖包，再安装新版本。
+
+After the global navigation package has been updated, double-click `更新中国机场覆盖.cmd`. It rescans all installed Chinese airport scenery packages, merges the current AIRAC SID/STAR/IAP data into independent override BGLs, backs up the previous override package, and installs the new one.
+
+该步骤不会修改任何原始地景 BGL。只有在全局包、当前 AIRAC 程序数据和地景包都就绪后才能运行；脚本会自动检查缺失机场并中止，而不是静默跳过。
+
+This step never modifies the original scenery BGL files. It fails instead of silently skipping airports when the donor navigation package is missing an airport.
+
+默认情况下，`exclude-airports.txt` 中的机场不会生成 APX 机场设施覆盖记录。机场地景兼容由后面的 `zz-dfdv2-china-airport-overrides` 包统一处理，因此当前默认不排除任何机场。
+
+By default, airports listed in `exclude-airports.txt` do not generate APX airport facility overrides. Airport scenery compatibility is handled by the later-loading `zz-dfdv2-china-airport-overrides` package, so no airports are excluded by default.
+
 ## 转换规则 / Conversion rules
 
 - 按 QMID 7 文件格切片，文件格尺寸为 3.75° × 2.8125°。
@@ -142,6 +168,10 @@ Generate XML sources only, without compiling BGL files:
 - `package_order_hint` 设置为 `CUSTOM_NAVDATA`。
 
   `package_order_hint` is set to `CUSTOM_NAVDATA`.
+
+- 排除机场的全局航路、导航台和航路点仍会保留。
+
+  Global airways, navaids and enroute waypoints for excluded airports are still retained.
 
 - 最终重新计算 `manifest.json`、`layout.json` 和实际包大小。
 

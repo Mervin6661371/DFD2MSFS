@@ -3,6 +3,7 @@ param(
     [string]$InputDb,
     [string]$SdkRoot = $env:MSFS_SDK_ROOT,
     [string]$CommunityRoot,
+    [string]$ExcludeAirports,
     [switch]$Install,
     [switch]$SourcesOnly,
     [switch]$KeepWork,
@@ -447,8 +448,40 @@ try {
         }
     }
 
+    $excludedAirports = [System.Collections.Generic.List[string]]::new()
+    $excludeFile = Join-Path $toolkitRoot 'exclude-airports.txt'
+    if (Test-Path -LiteralPath $excludeFile -PathType Leaf) {
+        foreach ($line in Get-Content -LiteralPath $excludeFile) {
+            $value = $line.Trim().ToUpperInvariant()
+            if ($value -and -not $value.StartsWith('#')) {
+                $excludedAirports.Add($value)
+            }
+        }
+    }
+    if ($ExcludeAirports) {
+        foreach ($value in $ExcludeAirports.Split(',')) {
+            $identifier = $value.Trim().ToUpperInvariant()
+            if ($identifier) {
+                $excludedAirports.Add($identifier)
+            }
+        }
+    }
+    $excludedAirports = @(
+        $excludedAirports |
+            Where-Object { $_ } |
+            Sort-Object -Unique
+    )
+
+    $converterArgs = @($converter, $InputDb, $workDir)
+    if ($excludedAirports.Count -gt 0) {
+        Write-Log "Excluding airport overrides: $($excludedAirports -join ', ')"
+        $converterArgs += @(
+            '--exclude-airports',
+            ($excludedAirports -join ',')
+        )
+    }
     Write-Log 'Generating QMID 4/7 MSFS XML sources...'
-    & $node $converter $InputDb $workDir
+    & $node @converterArgs
     if ($LASTEXITCODE -ne 0) {
         Stop-WithMessage "Converter failed with exit code $LASTEXITCODE."
     }
@@ -491,18 +524,21 @@ try {
 
     Assert-SimulatorClosed
     $packageTool = Join-Path $resolvedSdk 'Tools\Bin\fspackagetool.exe'
-    $definition = Join-Path $workDir 'PackageDefinitions\dfdv2-msfs2024.xml'
+    $definition = Join-Path $workDir 'project.xml'
     $packagesDir = Join-Path $workDir 'Packages'
+    $packageOutputParent = $workDir
     $stdoutPath = Join-Path $workDir 'fspackagetool.stdout.txt'
     $stderrPath = Join-Path $workDir 'fspackagetool.stderr.txt'
     Write-Log 'Compiling native BGL package with fspackagetool.exe...'
+    $packageArguments = @(
+        "`"$definition`"",
+        '-outputdir',
+        "`"$packageOutputParent`"",
+        '-nopause'
+    )
     $process = Start-Process `
         -FilePath $packageTool `
-        -ArgumentList @(
-            "`"$definition`"",
-            '-outputdir',
-            "`"$packagesDir`""
-        ) `
+        -ArgumentList $packageArguments `
         -WorkingDirectory $workDir `
         -RedirectStandardOutput $stdoutPath `
         -RedirectStandardError $stderrPath `
@@ -523,6 +559,40 @@ try {
         )
     }
 
+    $compiledPackage = $null
+    $compileDeadline = (Get-Date).AddSeconds($CompileTimeoutSeconds)
+    $lastProgress = Get-Date
+    while (-not $compiledPackage) {
+        $candidates = @(
+            (Join-Path $packagesDir $packageName),
+            (Join-Path $packagesDir "Packages\$packageName")
+        )
+        foreach ($candidate in $candidates) {
+            if (
+                (Test-Path -LiteralPath $candidate -PathType Container) -and
+                (Test-Path -LiteralPath (Join-Path $candidate 'manifest.json') -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $candidate 'bglIndex.bout') -PathType Leaf)
+            ) {
+                $compiledPackage = $candidate
+                break
+            }
+        }
+        if ($compiledPackage) {
+            break
+        }
+        if ((Get-Date) -ge $compileDeadline) {
+            Stop-WithMessage (
+                "BGL compilation produced no package within $CompileTimeoutSeconds seconds."
+            )
+        }
+        if (((Get-Date) - $lastProgress).TotalSeconds -ge 30) {
+            Write-Log 'PackageBuilder is still running...'
+            $lastProgress = Get-Date
+        }
+        Start-Sleep -Seconds 2
+    }
+    Write-Log "Compiled package detected: $compiledPackage"
+
     $errorsPath = Join-Path $workDir '_PackageInt\_RPTErrors.xml'
     if (Test-Path -LiteralPath $errorsPath -PathType Leaf) {
         [xml]$buildErrors = Get-Content -LiteralPath $errorsPath -Raw
@@ -532,12 +602,14 @@ try {
         }
     }
 
-    $compiledPackage = Join-Path $packagesDir $packageName
-    if (-not (Test-Path -LiteralPath $compiledPackage -PathType Container)) {
-        Stop-WithMessage "SDK produced no package at: $compiledPackage"
+    $readmeTemplates = @(
+        Get-ChildItem -LiteralPath (Join-Path $toolkitRoot 'assets') `
+            -Filter 'README*.md' -File
+    )
+    if ($readmeTemplates.Count -eq 0) {
+        Stop-WithMessage 'The package README template is missing.'
     }
-
-    $readmeTemplatePath = Join-Path $toolkitRoot 'assets\README-中文.md'
+    $readmeTemplatePath = $readmeTemplates[0].FullName
     $readme = Get-Content -LiteralPath $readmeTemplatePath -Raw -Encoding UTF8
     $replacements = @{
         '{{AIRAC}}' = [string]$metadata.cycle.cycle
@@ -554,6 +626,13 @@ try {
         '{{NDBS}}' = [string]$metadata.counts.ndbs
         '{{WAYPOINTS}}' = [string]$metadata.counts.waypoints
         '{{ROUTES}}' = [string]$metadata.counts.routes
+        '{{EXCLUDED_AIRPORTS}}' = if (
+            @($metadata.filters.exclude).Count -gt 0
+        ) {
+            @($metadata.filters.exclude) -join ', '
+        } else {
+            'None'
+        }
     }
     foreach ($key in $replacements.Keys) {
         $readme = $readme.Replace($key, $replacements[$key])
@@ -588,6 +667,7 @@ try {
         packageFiles = $packageCheck.Files
         totalBytes = $packageCheck.TotalBytes
         packageDirectory = $finalOutput
+        excludedAirports = @($metadata.filters.exclude)
     }
     $reportPath = Join-Path $outputRoot (
         "build-report-AIRAC-$($metadata.cycle.cycle).json"

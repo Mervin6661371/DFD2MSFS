@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const packageDir = path.resolve(process.argv[2]);
+const packageOrderHint = process.argv[3] || "CUSTOM_NAVDATA";
 if (!fs.existsSync(packageDir)) {
   throw new Error(`Package directory does not exist: ${packageDir}`);
 }
@@ -54,7 +55,7 @@ function currentPackageSize() {
   return files.reduce((sum, entry) => sum + entry.size, layoutSize);
 }
 
-manifest.package_order_hint = "CUSTOM_NAVDATA";
+manifest.package_order_hint = packageOrderHint;
 manifest.total_package_size = "0";
 
 let content = [];
@@ -82,8 +83,8 @@ if (!converged) {
 const finalManifestText = fs.readFileSync(manifestPath, "utf8");
 const finalManifest = JSON.parse(finalManifestText);
 const layout = JSON.parse(fs.readFileSync(layoutPath, "utf8"));
-if (finalManifest.package_order_hint !== "CUSTOM_NAVDATA") {
-  throw new Error("Final manifest is missing CUSTOM_NAVDATA order hint");
+if (finalManifest.package_order_hint !== packageOrderHint) {
+  throw new Error(`Final manifest has the wrong package order hint: ${packageOrderHint}`);
 }
 if (Number(finalManifest.total_package_size) !== currentPackageSize()) {
   throw new Error("Final package size does not match files on disk");
