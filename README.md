@@ -1,6 +1,8 @@
 # DFDv2 转 MSFS 2024 导航数据工具
 
 # DFDv2 to MSFS 2024 Navigation Data Toolkit
+> [!CAUTION]
+> 请在release下载zip！！！ code页缺少**code.exe**会导致转换失败
 
 把任意一个当前版本的 DFDv2 `.s3db` 文件放进去，即可生成真正的 MSFS 2024 BGL 社区包。
 
