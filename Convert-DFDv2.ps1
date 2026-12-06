@@ -1,10 +1,8 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$InputDb,
     [string]$SdkRoot = $env:MSFS_SDK_ROOT,
-    [string]$CommunityRoot,
     [string]$ExcludeAirports,
-    [switch]$Install,
     [switch]$SourcesOnly,
     [switch]$KeepWork,
     [int]$CompileTimeoutSeconds = 1800
@@ -97,6 +95,17 @@ function Test-SdkRoot {
     )
 }
 
+function Find-SdkRootUnder {
+    param([string]$Path)
+    if (-not $Path) { return $null }
+    if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return $null }
+    if (Test-SdkRoot $Path) { return (Resolve-Path -LiteralPath $Path).Path }
+    foreach ($sub in Get-ChildItem -LiteralPath $Path -Directory -ErrorAction SilentlyContinue) {
+        if (Test-SdkRoot $sub.FullName) { return $sub.FullName }
+    }
+    return $null
+}
+
 function Resolve-SdkRoot {
     param([string]$Requested)
     $candidates = @(
@@ -107,26 +116,76 @@ function Resolve-SdkRoot {
         'D:\MSFS 2024 SDK',
         'E:\MSFS 2024 SDK',
         'F:\MSFS 2024 SDK',
+        'G:\MSFS 2024 SDK',
         'C:\MSFS SDK',
         'D:\MSFS SDK',
         'E:\MSFS SDK',
-        'F:\MSFS SDK'
+        'F:\MSFS SDK',
+        'G:\MSFS SDK'
     )
     foreach ($candidate in $candidates) {
         if (-not $candidate) {
             continue
         }
-        $expanded = $candidate
-        if (Test-SdkRoot $expanded) {
-            return (Resolve-Path -LiteralPath $expanded).Path
+        if (Test-SdkRoot $candidate) {
+            return (Resolve-Path -LiteralPath $candidate).Path
         }
-        $toolsBin = Join-Path $expanded 'Tools\Bin'
+        $toolsBin = Join-Path $candidate 'Tools\Bin'
         if (Test-SdkRoot (Split-Path -Parent (Split-Path -Parent $toolsBin))) {
             return (Resolve-Path -LiteralPath (
                 Split-Path -Parent (Split-Path -Parent $toolsBin)
             )).Path
         }
     }
+
+    # 自动扫描：各固定磁盘根目录、Program Files、用户目录
+    $scanRoots = @()
+    foreach ($drive in (Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) {
+        if ($drive.Root -match '^[A-Za-z]:\\$') {
+            $scanRoots += $drive.Root
+        }
+    }
+    $scanRoots += @(
+        (Join-Path $env:ProgramFiles 'MSFS 2024 SDK'),
+        (Join-Path $env:ProgramFiles 'MSFS SDK'),
+        $env:ProgramFiles,
+        ${env:ProgramFiles(x86)},
+        $env:USERPROFILE,
+        (Join-Path $env:USERPROFILE 'Downloads')
+    ) | Where-Object { $_ }
+
+    foreach ($root in $scanRoots) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        $found = Find-SdkRootUnder -Path $root
+        if ($found) {
+            return $found
+        }
+    }
+
+    # 找不到时让用户粘贴
+    if (-not $env:DFDV2_NO_PROMPT) {
+        Write-Host ''
+        Write-Host '未自动找到 MSFS 2024 SDK。' -ForegroundColor Yellow
+        Write-Host '请输入 SDK 根目录（包含 Tools\Bin\fspackagetool.exe 的那一层），' -ForegroundColor Yellow
+        Write-Host '例如 C:\MSFS 2024 SDK 或 D:\Tools\MSFS 2024 SDK，直接回车退出。' -ForegroundColor Yellow
+        $manual = Read-Host 'SDK 路径'
+        if (-not [string]::IsNullOrWhiteSpace($manual)) {
+            $manual = $manual.Trim().Trim('"').Trim("'")
+            if (Test-SdkRoot $manual) {
+                return (Resolve-Path -LiteralPath $manual).Path
+            }
+            $toolsBin = Join-Path $manual 'Tools\Bin'
+            if (Test-SdkRoot (Split-Path -Parent (Split-Path -Parent $toolsBin))) {
+                return (Resolve-Path -LiteralPath (Split-Path -Parent (
+                    Split-Path -Parent $toolsBin
+                ))).Path
+            }
+            Stop-WithMessage (
+                "这个目录里没有 Tools\Bin\fspackagetool.exe 和 bglcomp.xsd: $manual"
+            )
+        }
+    }
+
     Stop-WithMessage (
         'MSFS 2024 SDK was not found. Install it or pass -SdkRoot ' +
         '"<path containing Tools\Bin\fspackagetool.exe>".'
@@ -181,8 +240,8 @@ function Assert-PackageLayout {
         Stop-WithMessage "Compiled package has no layout.json: $PackageDir"
     }
 
-    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-    $layout = Get-Content -LiteralPath $layoutPath -Raw | ConvertFrom-Json
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $layout = Get-Content -LiteralPath $layoutPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.package_order_hint -ne 'CUSTOM_NAVDATA') {
         Stop-WithMessage 'manifest.json has the wrong package_order_hint.'
     }
@@ -252,108 +311,6 @@ function Test-CopiedPackage {
         }
     }
     return $true
-}
-
-function Find-CommunityRoot {
-    if ($CommunityRoot) {
-        if (-not (Test-Path -LiteralPath $CommunityRoot -PathType Container)) {
-            Stop-WithMessage "Community directory does not exist: $CommunityRoot"
-        }
-        $leaf = Split-Path -Leaf $CommunityRoot
-        if ($leaf -like 'Community*') {
-            return (Resolve-Path -LiteralPath $CommunityRoot).Path
-        }
-        foreach ($name in @('Community', 'Community2024')) {
-            $candidate = Join-Path $CommunityRoot $name
-            if (Test-Path -LiteralPath $candidate -PathType Container) {
-                return (Resolve-Path -LiteralPath $candidate).Path
-            }
-        }
-        Stop-WithMessage (
-            "No Community2024 or Community folder exists under: $CommunityRoot"
-        )
-    }
-
-    if ($env:MSFS2024_COMMUNITY -and
-        (Test-Path -LiteralPath $env:MSFS2024_COMMUNITY -PathType Container)) {
-        return (Resolve-Path -LiteralPath $env:MSFS2024_COMMUNITY).Path
-    }
-
-    $configCandidates = @(
-        (Join-Path $env:APPDATA 'Microsoft Flight Simulator 2024\UserCfg.opt'),
-        (Join-Path $env:LOCALAPPDATA (
-            'Packages\Microsoft.FlightSimulator_8wekyb3d8bbwe\LocalCache\UserCfg.opt'
-        ))
-    )
-    foreach ($config in $configCandidates) {
-        if (-not $config -or -not (Test-Path -LiteralPath $config -PathType Leaf)) {
-            continue
-        }
-        $match = Select-String -LiteralPath $config -Pattern (
-            '^\s*InstalledPackagesPath\s+"([^"]+)"'
-        ) | Select-Object -First 1
-        if (-not $match) {
-            continue
-        }
-        $installedPath = $match.Matches[0].Groups[1].Value
-        foreach ($name in @('Community', 'Community2024')) {
-            $candidate = Join-Path $installedPath $name
-            if (Test-Path -LiteralPath $candidate -PathType Container) {
-                return (Resolve-Path -LiteralPath $candidate).Path
-            }
-        }
-    }
-
-    Stop-WithMessage (
-        'Could not find Community2024. Pass -CommunityRoot ' +
-        '"E:\path\to\Community2024" explicitly.'
-    )
-}
-
-function Install-Package {
-    param(
-        [string]$SourcePackage,
-        [string]$TargetCommunity
-    )
-    Assert-SimulatorClosed
-    $target = Join-Path $TargetCommunity $packageName
-    $stageName = ".$packageName-installing-$([guid]::NewGuid().ToString('N'))"
-    $stage = Join-Path $TargetCommunity $stageName
-    $backup = $null
-    Assert-InsideDirectory -Child $stage -Parent $TargetCommunity
-
-    try {
-        Copy-Item -LiteralPath $SourcePackage -Destination $stage -Recurse
-        if (-not (Test-CopiedPackage -Source $SourcePackage -Destination $stage)) {
-            Stop-WithMessage 'Staged Community copy does not match the built package.'
-        }
-
-        $backup = Move-ToBackup -Path $target -Label 'community-dfdv2-msfs2024'
-        if ($backup) {
-            Write-Log "Previous Community package backed up to: $backup"
-        }
-        Move-Item -LiteralPath $stage -Destination $target
-        $installedCheck = Assert-PackageLayout -PackageDir $target
-        Write-Log (
-            "Installed to ${target} ({0} BGL, {1} bytes)." -f
-            $installedCheck.BglFiles,
-            $installedCheck.TotalBytes
-        )
-    }
-    catch {
-        if (Test-Path -LiteralPath $stage) {
-            Remove-Item -LiteralPath $stage -Recurse -Force
-        }
-        if (
-            $backup -and
-            -not (Test-Path -LiteralPath $target) -and
-            (Test-Path -LiteralPath $backup)
-        ) {
-            Move-Item -LiteralPath $backup -Destination $target
-            Write-Log 'Restored the previous Community package after failure.'
-        }
-        throw
-    }
 }
 
 function Publish-Package {
@@ -487,7 +444,7 @@ try {
     }
 
     $metadataPath = Join-Path $workDir 'cycle.json'
-    $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
+    $metadata = Get-Content -LiteralPath $metadataPath -Raw -Encoding UTF8 | ConvertFrom-Json
     Write-Log (
         "Detected AIRAC {0}, effective {1} to {2}." -f
         $metadata.cycle.cycle,
@@ -530,6 +487,12 @@ try {
     $stdoutPath = Join-Path $workDir 'fspackagetool.stdout.txt'
     $stderrPath = Join-Path $workDir 'fspackagetool.stderr.txt'
     Write-Log 'Compiling native BGL package with fspackagetool.exe...'
+    Write-Log (
+        'Note: the SDK compiler may launch the Microsoft Flight Simulator ' +
+        'executable as its build host. Keep it running until compilation ' +
+        'finishes; it closes itself afterwards.'
+    )
+    $compileStartedAt = Get-Date
     $packageArguments = @(
         "`"$definition`"",
         '-outputdir',
@@ -552,16 +515,30 @@ try {
         )
     }
     $process.Refresh()
-    if ($process.ExitCode -ne 0) {
+    $compileExitCode = $null
+    try {
+        $compileExitCode = $process.ExitCode
+    }
+    catch {
+        $compileExitCode = $null
+    }
+    if ($null -ne $compileExitCode -and $compileExitCode -ne 0) {
         $stderr = Get-Content -LiteralPath $stderrPath -Raw -ErrorAction SilentlyContinue
         Stop-WithMessage (
-            "fspackagetool.exe failed with exit code $($process.ExitCode). $stderr"
+            "fspackagetool.exe failed with exit code $compileExitCode. $stderr"
+        )
+    }
+    if ($null -eq $compileExitCode) {
+        Write-Log (
+            'fspackagetool.exe reported no exit code; verifying the ' +
+            'produced package instead of aborting.'
         )
     }
 
     $compiledPackage = $null
     $compileDeadline = (Get-Date).AddSeconds($CompileTimeoutSeconds)
     $lastProgress = Get-Date
+    $firstSeenDeadAt = $null
     while (-not $compiledPackage) {
         $candidates = @(
             (Join-Path $packagesDir $packageName),
@@ -580,18 +557,61 @@ try {
         if ($compiledPackage) {
             break
         }
-        if ((Get-Date) -ge $compileDeadline) {
+
+        $now = Get-Date
+        if ($now -ge $compileDeadline) {
             Stop-WithMessage (
-                "BGL compilation produced no package within $CompileTimeoutSeconds seconds."
+                "BGL compilation produced no package within $CompileTimeoutSeconds seconds. " +
+                'Check output\last-run.log and BuilderLogError.txt.'
             )
         }
-        if (((Get-Date) - $lastProgress).TotalSeconds -ge 30) {
-            Write-Log 'PackageBuilder is still running...'
-            $lastProgress = Get-Date
+
+        $toolAlive = $null -ne (
+            Get-Process -Id $process.Id -ErrorAction SilentlyContinue
+        )
+        if (-not $toolAlive) {
+            if ($null -eq $firstSeenDeadAt) {
+                $firstSeenDeadAt = $now
+            }
+            elseif (($now - $firstSeenDeadAt).TotalSeconds -ge 15) {
+                $stderrTail = ''
+                if (Test-Path -LiteralPath $stderrPath -PathType Leaf) {
+                    $stderrTail = (
+                        Get-Content -LiteralPath $stderrPath -Raw `
+                            -ErrorAction SilentlyContinue
+                    )
+                }
+                Stop-WithMessage (
+                    'fspackagetool.exe exited without producing the package. ' +
+                    'This usually happens when the simulator build host was ' +
+                    "closed before compilation finished. $stderrTail"
+                )
+            }
+        }
+        else {
+            $firstSeenDeadAt = $null
+        }
+
+        if (($now - $lastProgress).TotalSeconds -ge 30) {
+            Write-Log (
+                'Waiting for compiled package... {0:N0}s elapsed' -f
+                ($now - $compileStartedAt).TotalSeconds
+            )
+            $lastProgress = $now
         }
         Start-Sleep -Seconds 2
     }
-    Write-Log "Compiled package detected: $compiledPackage"
+
+    $compiledBglCount = @(
+        Get-ChildItem -LiteralPath (Join-Path $compiledPackage 'scenery') `
+            -Filter '*.bgl' -File -ErrorAction SilentlyContinue
+    ).Count
+    if ($compiledBglCount -eq 0) {
+        Stop-WithMessage 'The compiled package contains no BGL files.'
+    }
+    Write-Log (
+        "Compiled package detected: $compiledPackage ($compiledBglCount BGL files)"
+    )
 
     $errorsPath = Join-Path $workDir '_PackageInt\_RPTErrors.xml'
     if (Test-Path -LiteralPath $errorsPath -PathType Leaf) {
@@ -675,13 +695,6 @@ try {
     $report | ConvertTo-Json -Depth 8 |
         Set-Content -LiteralPath $reportPath -Encoding UTF8
 
-    if ($Install) {
-        $community = Find-CommunityRoot
-        Install-Package -SourcePackage $finalOutput -TargetCommunity $community
-        $report['installedCommunity'] = $community
-        $report | ConvertTo-Json -Depth 8 |
-            Set-Content -LiteralPath $reportPath -Encoding UTF8
-    }
 
     Write-Log (
         "SUCCESS: $finalOutput ({0} BGL, {1} files, {2} bytes)." -f

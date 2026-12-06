@@ -1,8 +1,8 @@
-# DFDv2 转 MSFS 2024 导航数据工具
+﻿# DFDv2 转 MSFS 2024 导航数据工具
+
+> 新手请先看 **[使用教程.md](使用教程.md)**（图文步骤 + 常见问题）。
 
 # DFDv2 to MSFS 2024 Navigation Data Toolkit
-> [!CAUTION]
-> 请在release下载zip！！！ code页缺少**code.exe**会导致转换失败
 
 把任意一个当前版本的 DFDv2 `.s3db` 文件放进去，即可生成真正的 MSFS 2024 BGL 社区包。
 
@@ -17,9 +17,15 @@ DFDV2-MSFS2024-Toolkit
 ├─ runtime               自带的 Node.js 运行时 / Bundled Node.js runtime
 ├─ scripts               转换、校验和清单脚本 / Conversion, validation and manifest scripts
 ├─ assets                输出包内的 README 模板 / README template for the generated package
-├─ 开始转换.cmd          生成社区包，不安装 / Build the package without installing it
-└─ 一键转换并安装.cmd    生成并安装到社区目录 / Build and install into the Community folder
+├─ 检查环境.cmd          运行前自检 / Environment self-check
+└─ 开始转换.cmd          生成社区包，不安装 / Build the package without installing it
 ```
+
+## 运行前自检 / Environment check
+
+双击 `检查环境.cmd`，会检查：PowerShell 版本、自带 Node 运行时、`input` 数据库、MSFS SDK、输出目录是否可写、Community 路径、模拟器是否已退出、关键文件是否齐全。有 `FAIL` 先处理，再开始转换。
+
+Double-click `检查环境.cmd` to verify PowerShell, the bundled Node runtime, the input database, the MSFS SDK, output write access, the Community path, simulator state and file completeness. Fix any `FAIL` before converting.
 
 ## 标准用法 / Standard usage
 
@@ -47,27 +53,59 @@ DFDV2-MSFS2024-Toolkit
    output\dfdv2-msfs2024
    ```
 
+   对于本机，应放入：
+
+   For this computer, use:
+
+   ```text
+   E:\历史\Community
+   ```
+
 5. 重新启动模拟器。
 
    Restart the simulator.
 
-如果希望工具自动备份旧包并安装，直接双击 `一键转换并安装.cmd`。
+安装是手动步骤：把 `output\dfdv2-msfs2024` 整个文件夹复制到 Community（覆盖前先备份旧包）。
 
-To back up the previous package and install the new one automatically, double-click `一键转换并安装.cmd`.
+Installation is manual: copy the generated `output\dfdv2-msfs2024` folder into the Community folder (back up the previous package first).
 
 ### 每月完整更新 / Monthly full update
 
 1. 完全退出 MSFS 2024。
 2. 清空 `input`，只放入新的 `db.s3db`。
-3. 双击 `一键转换并安装.cmd`，更新全局导航包。
-4. 双击 `更新中国机场覆盖.cmd`，重新生成并安装中国机场地景兼容包。
-5. 重新启动 MSFS 2024。
+3. 双击 `开始转换.cmd`，生成全局导航包，然后把 `output\dfdv2-msfs2024` 复制到 Community。
+4. 双击 `更新中国机场覆盖.cmd` 生成覆盖包，然后把 `output\zz-dfdv2-china-airport-overrides` 复制到 Community。
+5. 双击 `tools\MsfsSceneryOrder\一键运行.cmd`（可先加 `-DryRun` 预览），修复地景包的加载顺序。
+6. 重新启动 MSFS 2024。
 
 1. Fully exit MSFS 2024.
 2. Clear `input`, then place only the new `db.s3db` file there.
-3. Double-click `一键转换并安装.cmd` to update the global navigation package.
-4. Double-click `更新中国机场覆盖.cmd` to rebuild and install the Chinese airport scenery compatibility package.
-5. Restart MSFS 2024.
+3. Double-click `开始转换.cmd`, then copy `output\dfdv2-msfs2024` into the Community folder.
+4. Double-click `更新中国机场覆盖.cmd` to rebuild it, then copy `output\zz-dfdv2-china-airport-overrides` into the Community folder.
+5. Double-click `tools\MsfsSceneryOrder\一键运行.cmd` (add `-DryRun` to preview) to fix the scenery package load order.
+6. Restart MSFS 2024.
+
+## 配套工具：地景加载顺序修复 / Companion tool: scenery load order fix
+
+MSFS 2024 SU3 之后，缺少 `package_order_hint` 的第三方地景会被加载到最后，覆盖导航数据，表现为机场的 SID / STAR / 进近消失。
+
+`tools\MsfsSceneryOrder\` 提供一键修复（自动备份、生成 `一键还原.cmd`、支持自选包）。详见该目录下的 `README.md`。
+
+中国机场覆盖包 `zz-dfdv2-china-airport-overrides` 现在生成时就是 2024 原生清单（`content_type: SCENERY` + `package_order_hint: CUSTOM_AIRPORT_PATCH` + 2024 `builder`），不需要再手动修改。
+
+MSFS 2024 SU3+ loads packages without `package_order_hint` last, which overrides navdata and hides SID/STAR/approach procedures. The companion tool in `tools\MsfsSceneryOrder\` fixes this with automatic backups and a one-click restore script.
+
+The China airport override package is now generated as a 2024-native manifest (`content_type: SCENERY`, `package_order_hint: CUSTOM_AIRPORT_PATCH`, 2024 `builder`), so no manual editing is required.
+
+## 分享给朋友 / Sharing with a friend
+
+可以分享：本工具的所有脚本与运行时（**不含** `input\` 和 `output\`）。
+
+不要分享：`input\db.s3db`、`output\dfdv2-msfs2024`、`output\zz-dfdv2-china-airport-overrides`——它们包含 Navigraph / Jeppesen 以及第三方地景作者的版权数据。
+
+朋友需要用自己的 DFDv2 数据库，放入 `input\` 后按上面流程自行生成。
+
+You may share the toolkit scripts and bundled runtime, but **not** `input\` or `output\`. The database and generated packages contain copyrighted Navigraph / Jeppesen and third-party scenery data. Your friend must use their own DFDv2 database.
 
 ## 更新已有导航数据 / Updating existing navigation data
 
@@ -79,9 +117,9 @@ To back up the previous package and install the new one automatically, double-cl
 
   If `output\dfdv2-msfs2024` already exists, the previous version is moved to `output\backups`.
 
-- 使用自动安装时，社区目录中的旧版本也会先备份，再切换新包。
+- 安装为手动步骤；覆盖 Community 里的旧包前，请先自行备份。
 
-  Automatic installation backs up the existing Community package before switching to the new one.
+  Installation is manual; back up the existing Community package before replacing it.
 
 - 转换失败时会保留 `output\.work` 和 `output\last-run.log`，便于检查。
 
@@ -102,6 +140,7 @@ To back up the previous package and install the new one automatically, double-cl
   The MSFS 2024 SDK must be installed. The default location is `C:\MSFS 2024 SDK`.
 
 - 工具自带 Node.js，不需要另外安装 Node。
+- 工具文件夹必须可写（不要放在 `Program Files` 等受保护目录），否则无法生成输出。
 
   Node.js is bundled with the toolkit, so a separate Node.js installation is not required.
 
@@ -117,12 +156,12 @@ If the SDK is installed elsewhere, specify its location in PowerShell:
 .\Convert-DFDv2.ps1 -SdkRoot "D:\MSFS 2024 SDK"
 ```
 
-自动安装时也可以明确指定社区目录：
+生成后手动复制到社区目录：
 
-You can also specify the Community folder explicitly during automatic installation:
+Copy the generated package into your Community folder manually:
 
 ```powershell
-.\Convert-DFDv2.ps1 -Install -CommunityRoot "E:\历史\Community"
+Copy-Item "D:\DFDV2MSFS2024\output\dfdv2-msfs2024" "E:\MSFS2024\Community\" -Recurse
 ```
 
 只生成 XML 源文件、不编译 BGL：
@@ -133,7 +172,7 @@ Generate XML sources only, without compiling BGL files:
 .\Convert-DFDv2.ps1 -SourcesOnly
 ```
 
-全局导航包更新完成后，双击 `更新中国机场覆盖.cmd`，让脚本重新扫描所有第三方中国机场地景，并将新 AIRAC 的 SID/STAR/IAP 合并到独立覆盖 BGL。脚本会备份旧覆盖包，再安装新版本。
+全局导航包更新完成后，双击 `更新中国机场覆盖.cmd`，让脚本重新扫描所有第三方中国机场地景，并将新 AIRAC 的 SID/STAR/IAP 合并到独立覆盖 BGL。生成后的覆盖包位于 `output\zz-dfdv2-china-airport-overrides`，需要手动复制到 Community。
 
 After the global navigation package has been updated, double-click `更新中国机场覆盖.cmd`. It rescans all installed Chinese airport scenery packages, merges the current AIRAC SID/STAR/IAP data into independent override BGLs, backs up the previous override package, and installs the new one.
 

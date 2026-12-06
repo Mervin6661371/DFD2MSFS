@@ -1,8 +1,7 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$DonorPackage,
     [string]$CommunityRoot,
-    [switch]$NoInstall,
     [switch]$KeepWork
 )
 
@@ -63,6 +62,9 @@ function Get-InstalledPackagesPath {
     $configCandidates = @(
         (Join-Path $env:APPDATA 'Microsoft Flight Simulator 2024\UserCfg.opt'),
         (Join-Path $env:LOCALAPPDATA (
+            'Packages\Microsoft.Limitless_8wekyb3d8bbwe\LocalCache\UserCfg.opt'
+        )),
+        (Join-Path $env:LOCALAPPDATA (
             'Packages\Microsoft.FlightSimulator_8wekyb3d8bbwe\LocalCache\UserCfg.opt'
         ))
     )
@@ -97,6 +99,10 @@ function Get-CommunityCandidates {
     if ($Explicit) {
         $candidates.Add($Explicit)
     }
+    if ($env:MSFS2024_COMMUNITY -and
+        (Test-Path -LiteralPath $env:MSFS2024_COMMUNITY -PathType Container)) {
+        $candidates.Add($env:MSFS2024_COMMUNITY)
+    }
     $installedPath = Get-InstalledPackagesPath
     if ($installedPath) {
         foreach ($name in @('Community', 'Community2024')) {
@@ -107,32 +113,6 @@ function Get-CommunityCandidates {
         }
     }
     return @($candidates | Select-Object -Unique)
-}
-
-function Resolve-InstallCommunity {
-    param([string]$Explicit, [string[]]$Candidates)
-    if ($Explicit) {
-        if (-not (Test-Path -LiteralPath $Explicit -PathType Container)) {
-            Stop-WithMessage "Community directory does not exist: $Explicit"
-        }
-        return (Resolve-Path -LiteralPath $Explicit).Path
-    }
-    foreach ($candidate in $Candidates) {
-        if (Test-Path -LiteralPath (
-            Join-Path $candidate 'dfdv2-msfs2024\manifest.json'
-        )) {
-            return (Resolve-Path -LiteralPath $candidate).Path
-        }
-    }
-    foreach ($candidate in $Candidates) {
-        if (Split-Path -Leaf $candidate -eq 'Community') {
-            return (Resolve-Path -LiteralPath $candidate).Path
-        }
-    }
-    if ($Candidates.Count -gt 0) {
-        return (Resolve-Path -LiteralPath $Candidates[0]).Path
-    }
-    Stop-WithMessage 'Could not locate the MSFS Community folder.'
 }
 
 function Assert-SimulatorClosed {
@@ -155,9 +135,9 @@ function Assert-PackageLayout {
     if (-not (Test-Path -LiteralPath $layoutPath -PathType Leaf)) {
         Stop-WithMessage "layout.json is missing: $PackageDir"
     }
-    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-    $layout = Get-Content -LiteralPath $layoutPath -Raw | ConvertFrom-Json
-    if ($manifest.package_order_hint -ne 'CUSTOM_NAVDATA_PATCH') {
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $layout = Get-Content -LiteralPath $layoutPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($manifest.package_order_hint -ne 'CUSTOM_AIRPORT_PATCH') {
         Stop-WithMessage 'The override package has the wrong order hint.'
     }
     foreach ($entry in @($layout.content)) {
@@ -194,6 +174,25 @@ try {
     }
 
     $communityCandidates = @(Get-CommunityCandidates -Explicit $CommunityRoot)
+    if ($communityCandidates.Count -eq 0 -and -not $env:DFDV2_NO_PROMPT) {
+        Write-Host ''
+        Write-Host '未自动找到 MSFS Community 目录。' -ForegroundColor Yellow
+        Write-Host '请粘贴 Community 文件夹的完整路径（例如 E:\MSFS2024\Community），直接回车退出。' -ForegroundColor Yellow
+        $manual = Read-Host 'Community 路径'
+        if (-not [string]::IsNullOrWhiteSpace($manual)) {
+            $manual = $manual.Trim().Trim('"').Trim("'")
+            foreach ($name in @('Community', 'Community2024')) {
+                $candidate = Join-Path $manual $name
+                if (Test-Path -LiteralPath $candidate -PathType Container) {
+                    $communityCandidates += $candidate
+                }
+            }
+            if (Test-Path -LiteralPath $manual -PathType Container) {
+                $communityCandidates += (Resolve-Path -LiteralPath $manual).Path
+            }
+            $communityCandidates = @($communityCandidates | Select-Object -Unique)
+        }
+    }
     if ($communityCandidates.Count -eq 0) {
         Stop-WithMessage (
             'Could not locate Community folders. Pass -CommunityRoot explicitly.'
@@ -241,7 +240,7 @@ try {
     if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
         Stop-WithMessage 'Override builder produced no report.'
     }
-    $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+    $report = Get-Content -LiteralPath $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if (@($report.failures).Count -gt 0) {
         $failures = @($report.failures) |
             ForEach-Object { "$($_.packageName): $($_.reason)" }
@@ -264,7 +263,7 @@ try {
         $report.uniqueAirports
     )
 
-    & $node $finalizer $outputPackage CUSTOM_NAVDATA_PATCH
+    & $node $finalizer $outputPackage CUSTOM_AIRPORT_PATCH
     if ($LASTEXITCODE -ne 0) {
         Stop-WithMessage "Package finalizer failed with exit code $LASTEXITCODE."
     }
@@ -273,44 +272,8 @@ try {
         Stop-WithMessage 'Override BGL count does not match the build report.'
     }
 
-    if (-not $NoInstall) {
-        $installCommunity = Resolve-InstallCommunity `
-            -Explicit $CommunityRoot `
-            -Candidates $communityCandidates
-        $target = Join-Path $installCommunity $packageName
-        $stage = Join-Path $installCommunity (
-            ".{0}-installing-{1}" -f $packageName, [guid]::NewGuid().ToString('N')
-        )
-        $previous = $null
-        try {
-            Copy-Item -LiteralPath $outputPackage -Destination $stage -Recurse
-            $previous = Move-ToBackup -Path $target -Label "community-$packageName"
-            if ($previous) {
-                Write-Log "Previous Community package backed up to: $previous"
-            }
-            Move-Item -LiteralPath $stage -Destination $target
-        }
-        catch {
-            if (Test-Path -LiteralPath $stage) {
-                Remove-Item -LiteralPath $stage -Recurse -Force
-            }
-            if (
-                $previous -and
-                -not (Test-Path -LiteralPath $target) -and
-                (Test-Path -LiteralPath $previous)
-            ) {
-                Move-Item -LiteralPath $previous -Destination $target
-            }
-            throw
-        }
-        $installedCheck = Assert-PackageLayout -PackageDir $target
-        Write-Log (
-            "Installed to {0} ({1} BGL, {2} files)." -f
-            $target,
-            $installedCheck.BglFiles,
-            $installedCheck.Files
-        )
-    }
+    Write-Log 'Package generated only; it was NOT installed into Community.'
+    Write-Log ("Copy '{0}' into your Community folder manually to install it." -f $outputPackage)
 
     Write-Log "Completed successfully: $outputPackage"
     Write-Log "Build report: $reportPath"

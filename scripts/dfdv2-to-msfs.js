@@ -655,19 +655,24 @@ function writeLeg(row, indent = "        ", context = { previousPoint: null }) {
           asNumber(row.center_waypoint_longitude),
         ]
       : null;
+  const lookupPoint = (ident, region) => {
+    if (!ident || !context.fixPoints) return null;
+    const key = `${sanitizeIdent(ident).toUpperCase()}|${clean(region).toUpperCase()}`;
+    return context.fixPoints.get(key) || null;
+  };
   const currentPoint =
-    asNumber(row.waypoint_latitude) !== null &&
-    asNumber(row.waypoint_longitude) !== null
-      ? [asNumber(row.waypoint_latitude), asNumber(row.waypoint_longitude)]
-      : null;
+    rowPoint(row) ??
+    lookupPoint(row.waypoint_identifier, row.waypoint_icao_code);
   const numericValue = (value) => {
     const number = asNumber(value);
     return number !== null && number !== 0 ? number : null;
   };
+  const explicitCourse = asNumber(row.course);
+  const computedCourse = bearingBetween(context.previousPoint, currentPoint);
   const course =
-    asNumber(row.course) !== null
-      ? asNumber(row.course)
-      : bearingBetween(context.previousPoint, currentPoint);
+    explicitCourse !== null && explicitCourse !== 0
+      ? explicitCourse
+      : computedCourse ?? (explicitCourse === 0 ? 0 : null);
   const centerIdent = sanitizeIdent(row.center_waypoint);
   const centerRegion = clean(row.center_waypoint_icao_code);
   const usesCenterAsFix =
@@ -745,6 +750,20 @@ function writeLeg(row, indent = "        ", context = { previousPoint: null }) {
     rawTimeDistanceValue !== null && Math.abs(rawTimeDistanceValue) >= 0.005
       ? rawTimeDistanceValue
       : null;
+  let timeDistancePart = null;
+  if (allowed.has("timeDistance") && timeDistanceValue !== null) {
+    if (distanceOrTime === "T") {
+      timeDistancePart = {
+        name: "time",
+        value: Number(timeDistanceValue.toFixed(2)).toString(),
+      };
+    } else {
+      const distanceValue = nauticalMiles(timeDistanceValue);
+      if (distanceValue !== null && distanceValue !== undefined) {
+        timeDistancePart = { name: "distance", value: distanceValue };
+      }
+    }
+  }
   const parts = {
     fix:
       fixIdent && allowed.has("fix")
@@ -776,13 +795,7 @@ function writeLeg(row, indent = "        ", context = { previousPoint: null }) {
             ident: effectiveRecommendedIdent,
           }
         : null,
-    timeDistance:
-      allowed.has("timeDistance") &&
-      timeDistanceValue !== null
-        ? distanceOrTime === "T"
-          ? { name: "time", value: Number(timeDistanceValue.toFixed(2)).toString() }
-          : { name: "distance", value: nauticalMiles(timeDistanceValue) }
-        : null,
+    timeDistance: timeDistancePart,
     distance:
       allowed.has("distance")
         ? nauticalMiles(
@@ -860,9 +873,13 @@ function writeLeg(row, indent = "        ", context = { previousPoint: null }) {
     recommendedType: parts.recommended?.type,
     recommendedRegion: parts.recommended?.region,
     recommendedIdent: parts.recommended?.ident,
-    [parts.timeDistance?.name || "timeDistanceAttribute"]:
-      parts.timeDistance?.value,
-    distance: parts.distance,
+    time:
+      parts.timeDistance?.name === "time" ? parts.timeDistance.value : null,
+    distance:
+      parts.distance ??
+      (parts.timeDistance?.name === "distance"
+        ? parts.timeDistance.value
+        : null),
     turnDirection: parts.turn,
     arcRadius: parts.radius,
     arcCenterFixType: parts.center?.type,
@@ -873,9 +890,30 @@ function writeLeg(row, indent = "        ", context = { previousPoint: null }) {
     altitude2: null,
     speedLimit: parts.speed?.limit,
     speedLimitDescriptor: parts.speed?.descriptor,
-    isIAF: description[3] === "I" ? "TRUE" : null,
-    isIF: terminator === "IF" ? "TRUE" : null,
-    isFAF: description[3] === "F" ? "TRUE" : null,
+    isIAF:
+      context.iafRow !== undefined
+        ? row === context.iafRow
+          ? "TRUE"
+          : null
+        : ["A", "I"].includes(description[3])
+          ? "TRUE"
+          : null,
+    isIF:
+      context.ifRow !== undefined
+        ? row === context.ifRow
+          ? "TRUE"
+          : null
+        : terminator === "IF"
+          ? "TRUE"
+          : null,
+    isFAF:
+      context.fafRow !== undefined
+        ? row === context.fafRow
+          ? "TRUE"
+          : null
+        : description[3] === "F"
+          ? "TRUE"
+          : null,
     isMAP: description[3] === "M" ? "TRUE" : null,
   };
   if (currentPoint) context.previousPoint = currentPoint;
@@ -887,8 +925,9 @@ function writeLegSequence(
   indent,
   startPoint = null,
   defaultRegion = null,
+  options = {},
 ) {
-  const context = { previousPoint: startPoint, defaultRegion };
+  const context = { previousPoint: startPoint, defaultRegion, ...options };
   const lines = [];
   for (const row of rows) {
     const leg = writeLeg(row, indent, context);
@@ -1064,7 +1103,7 @@ function splitMissedApproach(rows) {
   return [rows.slice(0, missedStart), rows.slice(missedStart)];
 }
 
-function writeDeparture(identifier, rows, defaultRegion) {
+function writeDeparture(identifier, rows, defaultRegion, fixPoints = null) {
   const procedureName = sanitizeProcedureName(identifier);
   if (!procedureName) return null;
   const { common, transitions } = groupProcedureRows(rows);
@@ -1080,7 +1119,7 @@ function writeDeparture(identifier, rows, defaultRegion) {
       })}>`,
     );
     lines.push(
-      ...writeLegSequence(transitionRows, "            ", null, defaultRegion)
+      ...writeLegSequence(transitionRows, "            ", null, defaultRegion, fixPoints ? { fixPoints } : {})
         .lines,
     );
     lines.push("          </RunwayTransitionLegs>");
@@ -1088,7 +1127,7 @@ function writeDeparture(identifier, rows, defaultRegion) {
   lines.push("        </RunwayTransitions>");
   lines.push("        <CommonRouteLegs>");
   lines.push(
-    ...writeLegSequence(common, "          ", null, defaultRegion).lines,
+    ...writeLegSequence(common, "          ", null, defaultRegion, fixPoints ? { fixPoints } : {}).lines,
   );
   lines.push("        </CommonRouteLegs>");
   lines.push("        <EnrouteTransitions>");
@@ -1100,7 +1139,7 @@ function writeDeparture(identifier, rows, defaultRegion) {
       })}>`,
     );
     lines.push(
-      ...writeLegSequence(transitionRows, "            ", null, defaultRegion)
+      ...writeLegSequence(transitionRows, "            ", null, defaultRegion, fixPoints ? { fixPoints } : {})
         .lines,
     );
     lines.push("          </EnrouteTransitionLegs>");
@@ -1110,7 +1149,7 @@ function writeDeparture(identifier, rows, defaultRegion) {
   return lines.join("\n");
 }
 
-function writeArrival(identifier, rows, defaultRegion) {
+function writeArrival(identifier, rows, defaultRegion, fixPoints = null) {
   const procedureName = sanitizeProcedureName(identifier);
   if (!procedureName) return null;
   const { common, transitions } = groupProcedureRows(rows);
@@ -1124,7 +1163,7 @@ function writeArrival(identifier, rows, defaultRegion) {
       })}>`,
     );
     lines.push(
-      ...writeLegSequence(transitionRows, "            ", null, defaultRegion)
+      ...writeLegSequence(transitionRows, "            ", null, defaultRegion, fixPoints ? { fixPoints } : {})
         .lines,
     );
     lines.push("          </EnrouteTransitionLegs>");
@@ -1132,7 +1171,7 @@ function writeArrival(identifier, rows, defaultRegion) {
   lines.push("        </EnrouteTransitions>");
   lines.push("        <CommonRouteLegs>");
   lines.push(
-    ...writeLegSequence(common, "          ", null, defaultRegion).lines,
+    ...writeLegSequence(common, "          ", null, defaultRegion, fixPoints ? { fixPoints } : {}).lines,
   );
   lines.push("        </CommonRouteLegs>");
   lines.push("        <RunwayTransitions>");
@@ -1147,7 +1186,7 @@ function writeArrival(identifier, rows, defaultRegion) {
       })}>`,
     );
     lines.push(
-      ...writeLegSequence(transitionRows, "            ", null, defaultRegion)
+      ...writeLegSequence(transitionRows, "            ", null, defaultRegion, fixPoints ? { fixPoints } : {})
         .lines,
     );
     lines.push("          </RunwayTransitionLegs>");
@@ -1157,7 +1196,195 @@ function writeArrival(identifier, rows, defaultRegion) {
   return lines.join("\n");
 }
 
-function writeApproach(identifier, rows, defaultRegion) {
+function rowPoint(row) {
+  const latitude = asNumber(row.waypoint_latitude);
+  const longitude = asNumber(row.waypoint_longitude);
+  return latitude !== null && longitude !== null ? [latitude, longitude] : null;
+}
+
+function destinationPoint(latitude, longitude, bearing, distanceNm) {
+  if (
+    latitude === null ||
+    longitude === null ||
+    bearing === null ||
+    distanceNm === null
+  ) {
+    return null;
+  }
+  const toRadians = Math.PI / 180;
+  const angular = (distanceNm * 1852) / 6371000;
+  const heading = bearing * toRadians;
+  const lat1 = latitude * toRadians;
+  const lon1 = longitude * toRadians;
+  const lat2 = Math.asin(
+    Math.sin(lat1) * Math.cos(angular) +
+      Math.cos(lat1) * Math.sin(angular) * Math.cos(heading),
+  );
+  const lon2 =
+    lon1 +
+    Math.atan2(
+      Math.sin(heading) * Math.sin(angular) * Math.cos(lat1),
+      Math.cos(angular) - Math.sin(lat1) * Math.sin(lat2),
+    );
+  return [lat2 / toRadians, ((lon2 / toRadians + 540) % 360) - 180];
+}
+
+function buildFixPoints(airport, data) {
+  const points = new Map();
+  const region = clean(airport.icao_code).toUpperCase();
+  const add = (ident, fixRegion, latitude, longitude) => {
+    const cleanIdent = sanitizeIdent(ident).toUpperCase();
+    if (!cleanIdent) return;
+    const lat = asNumber(latitude);
+    const lon = asNumber(longitude);
+    if (lat === null || lon === null) return;
+    const keys = [
+      `${cleanIdent}|${clean(fixRegion).toUpperCase()}`,
+      `${cleanIdent}|${region}`,
+    ];
+    for (const key of keys) {
+      if (!points.has(key)) points.set(key, [lat, lon]);
+    }
+  };
+  for (const row of data.terminalWaypoints) {
+    add(
+      row.waypoint_identifier,
+      row.icao_code,
+      row.waypoint_latitude,
+      row.waypoint_longitude,
+    );
+  }
+  for (const row of data.terminalNdb) {
+    add(
+      row.navaid_identifier,
+      row.icao_code,
+      row.navaid_latitude,
+      row.navaid_longitude,
+    );
+  }
+  for (const row of data.runways) {
+    const parsed = parseRunwayIdentifier(row.runway_identifier);
+    if (!parsed) continue;
+    const designator = parsed.designator === "NONE" ? "" : parsed.designator;
+    add(
+      `RW${parsed.runwayNumber}${designator}`,
+      region,
+      row.runway_latitude,
+      row.runway_longitude,
+    );
+    const heading = asNumber(row.runway_true_bearing);
+    const length = asNumber(row.runway_length);
+    if (heading === null || length === null) continue;
+    const oppositeNumber = String(
+      ((Number(parsed.runwayNumber) + 17) % 36) + 1,
+    ).padStart(2, "0");
+    const oppositeDesignator =
+      designator === "L" ? "R" : designator === "R" ? "L" : designator;
+    const end = destinationPoint(
+      asNumber(row.runway_latitude),
+      asNumber(row.runway_longitude),
+      heading,
+      length / 6076.12,
+    );
+    if (end) {
+      add(`RW${oppositeNumber}${oppositeDesignator}`, region, end[0], end[1]);
+    }
+  }
+  return points;
+}
+
+function createFixLookup(
+  airport,
+  data,
+  globalFixPoints = null,
+  globalFixPointsByIdent = null,
+) {
+  const local = buildFixPoints(airport, data);
+  return {
+    get(key) {
+      if (local.has(key)) return local.get(key);
+      if (globalFixPoints && globalFixPoints.has(key)) {
+        return globalFixPoints.get(key);
+      }
+      if (globalFixPointsByIdent) {
+        const ident = String(key).split("|")[0];
+        const point = globalFixPointsByIdent.get(ident);
+        if (point) return point;
+      }
+      return undefined;
+    },
+  };
+}
+function lookupFixPoint(fixPoints, ident, region) {
+  if (!fixPoints || !ident) return null;
+  const key = `${sanitizeIdent(ident).toUpperCase()}|${clean(region).toUpperCase()}`;
+  return fixPoints.get(key) || null;
+}
+
+function isRunwayLeg(row) {
+  return /^RW\d/i.test(sanitizeIdent(row.waypoint_identifier));
+}
+
+function descriptionCode(row) {
+  return String(row.waypoint_description_code || "").padEnd(4, " ");
+}
+
+function numericCourse(row) {
+  const value = asNumber(row.course);
+  return value !== null && value !== 0 ? value : null;
+}
+
+function finalApproachCourse(rows, fixPoints = null) {
+  let previous = null;
+  for (const row of rows) {
+    const point =
+      rowPoint(row) ??
+      lookupFixPoint(fixPoints, row.waypoint_identifier, row.waypoint_icao_code);
+    if (!point) continue;
+    if (previous && isRunwayLeg(row)) {
+      return bearingBetween(previous, point);
+    }
+    previous = point;
+  }
+  const points = rows
+    .map(
+      (row) =>
+        rowPoint(row) ??
+        lookupFixPoint(fixPoints, row.waypoint_identifier, row.waypoint_icao_code),
+    )
+    .filter(Boolean);
+  if (points.length >= 2) {
+    return bearingBetween(points[points.length - 2], points[points.length - 1]);
+  }
+  return null;
+}
+
+function pickFinalApproachFix(rows) {
+  const mapIndex = rows.findIndex(
+    (row) => descriptionCode(row)[3] === "M" || isRunwayLeg(row),
+  );
+  const candidates = [];
+  rows.forEach((row, index) => {
+    if (descriptionCode(row)[3] !== "F") return;
+    if (mapIndex >= 0 && index >= mapIndex) return;
+    candidates.push(row);
+  });
+  if (candidates.length > 0) return candidates[candidates.length - 1];
+  if (mapIndex > 0) return rows[mapIndex - 1];
+  if (rows.length >= 2) return rows[rows.length - 2];
+  return null;
+}
+
+function pickInitialFix(rows) {
+  const explicit = rows.find(
+    (row) =>
+      descriptionCode(row)[3] === "I" ||
+      clean(row.path_termination).toUpperCase() === "IF",
+  );
+  return explicit || rows[0] || null;
+}
+
+function writeApproach(identifier, rows, defaultRegion, fixPoints = null) {
   const { common, transitions } = groupProcedureRows(rows);
   const reference = [...common, ...[...transitions.values()].flat()].find(
     (row) =>
@@ -1176,6 +1403,14 @@ function writeApproach(identifier, rows, defaultRegion) {
     ? runwayFromFix[2]?.toUpperCase() || "NONE"
     : parsedIdentifier.designator;
   const [mainRows, missedRows] = splitMissedApproach(common);
+  const requiresAuthorization = rows.some(
+    (row) => clean(row.authorization_required).toUpperCase() === "Y",
+  );
+  const approachHeading =
+    finalApproachCourse(mainRows, fixPoints) ??
+    angle(common.find((row) => numericCourse(row) !== null)?.course);
+  const fafRow = pickFinalApproachFix(mainRows);
+  const ifRow = pickInitialFix(mainRows);
   const lines = [
     `      <Approach${attributes({
       type: approachTypeFromIdentifier(identifier),
@@ -1190,8 +1425,10 @@ function writeApproach(identifier, rows, defaultRegion) {
       fixRegion: clean(reference.waypoint_icao_code),
       fixIdent: sanitizeIdent(reference.waypoint_identifier),
       altitude: feet(reference.altitude1) || "0F",
-      heading: angle(common.find((row) => asNumber(row.course) !== null)?.course) || "0",
+      heading: angle(approachHeading) || "0",
       missedAltitude: feet(reference.altitude1) || "0F",
+      rnpAr: requiresAuthorization ? "TRUE" : null,
+      rnpArMissed: requiresAuthorization ? "TRUE" : null,
     })}>`,
     "        <ApproachLegs>",
   ];
@@ -1200,6 +1437,11 @@ function writeApproach(identifier, rows, defaultRegion) {
     "          ",
     null,
     defaultRegion,
+    {
+      ...(fafRow ? { fafRow } : {}),
+      ...(ifRow ? { ifRow } : {}),
+      ...(fixPoints ? { fixPoints } : {}),
+    },
   );
   lines.push(...mainSequence.lines);
   lines.push("        </ApproachLegs>");
@@ -1233,8 +1475,10 @@ function writeApproach(identifier, rows, defaultRegion) {
     );
     lines.push("          <TransitionLegs>");
     lines.push(
-      ...writeLegSequence(transitionRows, "            ", null, defaultRegion)
-        .lines,
+      ...writeLegSequence(transitionRows, "            ", null, defaultRegion, {
+        ...(fixPoints ? { fixPoints } : {}),
+        iafRow: transitionRows[0],
+      }).lines,
     );
     lines.push("          </TransitionLegs>");
     lines.push("        </Transition>");
@@ -1273,7 +1517,7 @@ function groupByProcedure(rows) {
   return procedures;
 }
 
-function writeAirport(airport, data, cycle) {
+function writeAirport(airport, data, cycle, globalFixPoints = null, globalFixPointsByIdent = null) {
   const lines = [
     ...xmlHeader(cycle),
     `  <Airport${attributes({
@@ -1292,6 +1536,7 @@ function writeAirport(airport, data, cycle) {
     })}>`,
   ];
 
+  const fixPoints = createFixLookup(airport, data, globalFixPoints, globalFixPointsByIdent);
   for (const pair of pairRunways(data.runways)) {
     lines.push(writeRunway(pair));
   }
@@ -1324,15 +1569,15 @@ function writeAirport(airport, data, cycle) {
     lines.push(writeNdb(row).replace(/^  /, "      "));
   }
   for (const [identifier, rows] of groupByProcedure(data.sids)) {
-    const departure = writeDeparture(identifier, rows, clean(airport.icao_code));
+    const departure = writeDeparture(identifier, rows, clean(airport.icao_code), fixPoints);
     if (departure) lines.push(departure);
   }
   for (const [identifier, rows] of groupByProcedure(data.stars)) {
-    const arrival = writeArrival(identifier, rows, clean(airport.icao_code));
+    const arrival = writeArrival(identifier, rows, clean(airport.icao_code), fixPoints);
     if (arrival) lines.push(arrival);
   }
   for (const [identifier, rows] of groupByProcedure(data.iaps)) {
-    const approach = writeApproach(identifier, rows, clean(airport.icao_code));
+    const approach = writeApproach(identifier, rows, clean(airport.icao_code), fixPoints);
     if (approach) lines.push(approach);
   }
 
@@ -1539,7 +1784,7 @@ function main() {
     turn_direction, course_flag, course, distance_time,
     route_distance_holding_distance_time, theta, rho, rnp, arc_radius,
     altitude_description, altitude1, altitude2, speed_limit,
-    speed_limit_description, vertical_angle`;
+    speed_limit_description, vertical_angle, authorization_required`;
   loadAirportRows(`SELECT ${procedureColumns} FROM tbl_pd_sids`, "sids");
   loadAirportRows(`SELECT ${procedureColumns} FROM tbl_pe_stars`, "stars");
   loadAirportRows(`SELECT ${procedureColumns} FROM tbl_pf_iaps`, "iaps");
@@ -1560,6 +1805,62 @@ function main() {
     sourceFiles: 0,
   };
 
+  const globalFixPoints = new Map();
+  const globalFixPointsByIdent = new Map();
+  const addGlobalFixPoint = (ident, region, latitude, longitude) => {
+    const cleanIdent = sanitizeIdent(ident).toUpperCase();
+    if (!cleanIdent) return;
+    const lat = asNumber(latitude);
+    const lon = asNumber(longitude);
+    if (lat === null || lon === null) return;
+    const key = `${cleanIdent}|${clean(region).toUpperCase()}`;
+    if (!globalFixPoints.has(key)) globalFixPoints.set(key, [lat, lon]);
+    if (!globalFixPointsByIdent.has(cleanIdent)) {
+      globalFixPointsByIdent.set(cleanIdent, [lat, lon]);
+    }
+  };
+  if (!options.skipEnroute) {
+    for (const row of db
+      .prepare(
+        `SELECT icao_code, waypoint_identifier, waypoint_latitude,
+                waypoint_longitude
+         FROM tbl_ea_enroute_waypoints`,
+      )
+      .iterate()) {
+      addGlobalFixPoint(
+        row.waypoint_identifier,
+        row.icao_code,
+        row.waypoint_latitude,
+        row.waypoint_longitude,
+      );
+    }
+  }
+  for (const row of db
+    .prepare(
+      `SELECT icao_code, navaid_identifier, navaid_latitude, navaid_longitude
+       FROM tbl_d_vhfnavaids`,
+    )
+    .iterate()) {
+    addGlobalFixPoint(
+      row.navaid_identifier,
+      row.icao_code,
+      row.navaid_latitude,
+      row.navaid_longitude,
+    );
+  }
+  for (const row of db
+    .prepare(
+      `SELECT icao_code, navaid_identifier, navaid_latitude, navaid_longitude
+       FROM tbl_db_enroute_ndbnavaids`,
+    )
+    .iterate()) {
+    addGlobalFixPoint(
+      row.navaid_identifier,
+      row.icao_code,
+      row.navaid_latitude,
+      row.navaid_longitude,
+    );
+  }
   const airportBuckets = new Map();
   if (!options.skipAirports) {
     for (const airport of airports) {
@@ -1587,7 +1888,7 @@ function main() {
     const filename = `APX${grid}0.xml`;
     const lines = [];
     for (const entry of entries) {
-      const document = writeAirport(entry.airport, entry.data, cycle);
+      const document = writeAirport(entry.airport, entry.data, cycle, globalFixPoints, globalFixPointsByIdent);
       const inner = document
         .split("\n")
         .filter((line) => !line.startsWith("<?xml") && !line.startsWith("<FSData"))

@@ -2,17 +2,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
-const workspace = path.resolve("E:\\AI WP\\FS");
+const toolkitRoot = path.resolve(__dirname, "..");
 const args = process.argv.slice(2);
 const donorPackageRoot = path.resolve(
   args[0] ||
-    path.join(
-      workspace,
-      "dist",
-      "DFDV2-MSFS2024-Toolkit",
-      "output",
-      "dfdv2-msfs2024",
-    ),
+    path.join(toolkitRoot, "output", "dfdv2-msfs2024"),
 );
 const donorRoot =
   path.basename(donorPackageRoot).toLowerCase() === "scenery"
@@ -20,27 +14,15 @@ const donorRoot =
     : path.join(donorPackageRoot, "scenery");
 const outputPackage = path.resolve(
   args[1] ||
-    path.join(
-      workspace,
-      "dist",
-      "DFDV2-MSFS2024-Toolkit",
-      "output",
-      "zz-dfdv2-china-airport-overrides",
-    ),
+    path.join(toolkitRoot, "output", "zz-dfdv2-china-airport-overrides"),
 );
 const reportPath = path.resolve(
   args[2] ||
-    path.join(
-      workspace,
-      "dist",
-      "DFDV2-MSFS2024-Toolkit",
-      "output",
-      "build-report-china-airport-overrides.json",
-    ),
+    path.join(toolkitRoot, "output", "build-report-china-airport-overrides.json"),
 );
 const configuredRoots = process.env.DFDV2_COMMUNITY_ROOTS
   ? JSON.parse(process.env.DFDV2_COMMUNITY_ROOTS)
-  : ["E:\\历史\\Community", "E:\\历史\\Community2024"];
+  : [];
 const communityRoots = Array.isArray(configuredRoots)
   ? configuredRoots
   : [configuredRoots];
@@ -62,6 +44,33 @@ const knownAliasWithoutDfdAirport = new Set([
   "ZPP2",
 ]);
 
+function detectAiracCycle() {
+  try {
+    const manifestPath = path.join(donorPackageRoot, "manifest.json");
+    if (fs.existsSync(manifestPath)) {
+      const donorManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      const match = /AIRAC\s+(\d{4})/i.exec(String(donorManifest.title || ""));
+      if (match) return match[1];
+    }
+  } catch {}
+  return "CURRENT";
+}
+const airacCycle = detectAiracCycle();
+
+function detectGameVersions() {
+  try {
+    const manifestPath = path.join(donorPackageRoot, "manifest.json");
+    if (fs.existsSync(manifestPath)) {
+      const donorManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      return {
+        minGame: donorManifest.minimum_game_version || "1.9.24",
+        minCompat: donorManifest.minimum_compatibility_version || "9.21.0.251",
+      };
+    }
+  } catch {}
+  return { minGame: "1.9.24", minCompat: "9.21.0.251" };
+}
+const gameVersions = detectGameVersions();
 function u16(buffer, offset) {
   return buffer.readUInt16LE(offset);
 }
@@ -583,7 +592,7 @@ fs.writeFileSync(
     "# DFDv2 China Airport Scenery Compatibility Overrides",
     "",
     "This package preserves the original add-on airport facilities and ground data while",
-    "adding DFDv2 AIRAC 2612 SID, STAR and IAP records.",
+    `adding DFDv2 AIRAC ${airacCycle} SID, STAR and IAP records.`,
     "",
     "Original scenery packages are not modified.",
     "",
@@ -592,16 +601,16 @@ fs.writeFileSync(
 
 const manifest = {
   dependencies: ["dfdv2-msfs2024"],
-  content_type: "NAVDATA",
-  title: "DFDv2 China Airport Scenery Compatibility Overrides - AIRAC 2612",
+  content_type: "SCENERY",
+  title: `DFDv2 China Airport Scenery Compatibility Overrides - AIRAC ${airacCycle}`,
   manufacturer: "DFDv2 conversion",
   creator: "DFDv2 to MSFS converter",
   package_version: "1.0.0",
-  minimum_game_version: "1.9.24",
-  minimum_compatibility_version: "9.21.0.251",
+  minimum_game_version: gameVersions.minGame,
+  minimum_compatibility_version: gameVersions.minCompat,
   export_type: "Community",
-  builder: "DFDv2 offline airport override builder",
-  package_order_hint: "CUSTOM_NAVDATA_PATCH",
+  builder: "Microsoft Flight Simulator 2024",
+  package_order_hint: "CUSTOM_AIRPORT_PATCH",
   release_notes: {
     neutral: {
       LastUpdate: "Merged DFDv2 terminal procedures into copies of add-on airport facility data.",
@@ -627,7 +636,7 @@ fs.writeFileSync(
 
 const report = {
   generatedAt: new Date().toISOString(),
-  airac: "2612",
+  airac: airacCycle,
   package: outputPackage,
   packageOrderHint: manifest.package_order_hint,
   discoveredPackageAirportRows: relationships.size,
